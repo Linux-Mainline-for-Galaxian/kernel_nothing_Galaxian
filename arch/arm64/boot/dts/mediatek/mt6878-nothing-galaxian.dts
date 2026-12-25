@@ -4,6 +4,7 @@
 #include <dt-bindings/spmi/spmi.h>
 #include "mt6878.dtsi"
 #include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/leds/common.h>
 #include <dt-bindings/input/input.h>
 #include <dt-bindings/pinctrl/mt65xx.h>
 #include <dt-bindings/usb/pd.h>
@@ -753,6 +754,20 @@
 		reset-gpio = <&pio 195 0>;
 		reset-polarity = <1>;
 		irq-gpio = <&pio 41 0>;
+	};
+
+	flash: led-controller@63 {
+		compatible = "sgmicro,sgm37864", "ti,lm3644";
+		reg = <0x63>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+		hwen-gpios = <&pio 39 GPIO_ACTIVE_HIGH>;
+
+		led@0 {
+			reg = <0>;
+			function = LED_FUNCTION_FLASH;
+			color = <LED_COLOR_ID_WHITE>;
+		};
 	};
 };
 

@@ -155,4 +155,13 @@ config LEDS_TPS6131X
 
 	  This driver can be built as a module, it will be called "leds-tps6131x".
 
+config LEDS_LM3644
+	tristate "LED support for TI LM3644 / SGM37864 / OCP81375"
+	depends on I2C && OF
+	depends on GPIOLIB
+	select REGMAP_I2C
+	help
+	  This option enables support for the TI LM3644, SGMicro SGM37864,
+	  and OCP81375 dual flash/torch LED controllers.
+
 endif # LEDS_CLASS_FLASH
