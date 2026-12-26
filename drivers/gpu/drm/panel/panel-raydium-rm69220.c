@@ -49,6 +49,7 @@ struct rm69220 {
 	const struct rm69220_variant *variant;
 	struct mutex lock;
 	u32 refresh_rate;
+	bool handoff_done;
 	bool prepared;
 	bool enabled;
 };
@@ -438,6 +439,12 @@ static int rm69220_prepare(struct drm_panel *panel)
 
 	if (ctx->prepared)
 		return 0;
+
+	if (!ctx->handoff_done) {
+		mipi_dsi_dcs_set_display_off(ctx->dsi);
+		msleep(20);
+		ctx->handoff_done = true;
+	}
 
 	mipi_dsi_generic_write(ctx->dsi, page0, sizeof(page0));
 	mipi_dsi_dcs_write_buffer(ctx->dsi, rate_cmd, sizeof(rate_cmd));

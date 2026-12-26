@@ -850,6 +850,34 @@ static int mtk_dsi_poweron(struct mtk_dsi *dsi)
 		goto err_disable_engine_clk;
 	}
 
+	if (dsi->driver_data->force_cmd_mode_on_poweron &&
+	    (readl(dsi->regs + DSI_START) ||
+	     readl(dsi->regs + DSI_MODE_CTRL) != CMD_MODE)) {
+		mtk_dsi_stop(dsi);
+		mtk_dsi_set_cmd_mode(dsi);
+		usleep_range(20000, 25000);
+		mtk_dsi_reset_engine(dsi);
+		mtk_dsi_lane0_ulp_mode_enter(dsi);
+		mtk_dsi_clk_ulp_mode_enter(dsi);
+		writel(0, dsi->regs + DSI_TXRX_CTRL);
+		mtk_dsi_disable(dsi);
+		clk_disable_unprepare(dsi->digital_clk);
+		clk_disable_unprepare(dsi->engine_clk);
+		phy_power_off(dsi->phy);
+		usleep_range(2000, 5000);
+		phy_power_on(dsi->phy);
+		ret = clk_prepare_enable(dsi->engine_clk);
+		if (ret < 0) {
+			dev_err(dev, "Failed to re-enable engine clock: %d\n", ret);
+			goto err_phy_power_off;
+		}
+		ret = clk_prepare_enable(dsi->digital_clk);
+		if (ret < 0) {
+			dev_err(dev, "Failed to re-enable digital clock: %d\n", ret);
+			goto err_disable_engine_clk;
+		}
+	}
+
 	mtk_dsi_enable(dsi);
 
 	if (dsi->driver_data->has_shadow_ctl)

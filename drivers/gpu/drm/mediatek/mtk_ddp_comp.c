@@ -256,6 +256,8 @@ static void mtk_dsc_encoder_config(struct device *dev,
 		  chunk_size * dsc->slice_count;
 
 	mtk_ddp_write(cmdq_pkt, 0, &priv->cmdq_reg, priv->regs,
+		      DISP_REG_DSC_CON);
+	mtk_ddp_write(cmdq_pkt, 0, &priv->cmdq_reg, priv->regs,
 		      DISP_REG_DSC_SPR);
 	mtk_ddp_write(cmdq_pkt, 0x800002d9, &priv->cmdq_reg, priv->regs,
 		      DISP_REG_DSC_OBUF);
