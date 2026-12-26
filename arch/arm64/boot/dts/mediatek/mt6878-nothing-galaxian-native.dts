@@ -1,0 +1,438 @@
+// SPDX-License-Identifier: (GPL-2.0 OR MIT)
+/*
+ * Native-display integration for Nothing Phone (3a) Lite (galaxian).
+ */
+
+#include "mt6878-nothing-galaxian.dts"
+#include <dt-bindings/power/mediatek,mt6878-power.h>
+
+/ {
+	model = "Nothing Phone (3a) Lite (native display)";
+
+	aliases {
+		ovl-2l0 = &disp_ovl0_2l;
+		ovl-2l1 = &disp_ovl1_2l;
+		ovl-2l2 = &disp_ovl2_2l;
+		dsc0 = &disp_dsc0;
+		dsi0 = &dsi0;
+	};
+};
+
+/ {
+	chosen {
+		/delete-node/ simplefb@fe0d0000;
+	};
+
+	reserved-memory {
+		linux,cma {
+			compatible = "shared-dma-pool";
+			reusable;
+			size = <0x0 0x18000000>;
+			alignment = <0x0 0x400000>;
+			alloc-ranges = <0x0 0x40000000 0x0 0xc0000000>;
+			linux,cma-default;
+		};
+	};
+};
+
+&pio {
+	display_pins: display-pins {
+		te-pin {
+			pinmux = <PINMUX_GPIO89__FUNC_DSI_TE>;
+			input-enable;
+		};
+
+		panel-control-pins {
+			pinmux = <PINMUX_GPIO32__FUNC_GPIO32>,
+				 <PINMUX_GPIO90__FUNC_GPIO90>,
+				 <PINMUX_GPIO193__FUNC_GPIO193>,
+				 <PINMUX_GPIO194__FUNC_GPIO194>;
+			output-high;
+		};
+	};
+};
+
+&soc {
+	mmsys: syscon@14000000 {
+		compatible = "mediatek,mt6878-mmsys0", "syscon";
+		reg = <0x14000000 0x1000>;
+		#clock-cells = <1>;
+	};
+
+	disp_mutex0: mutex@14001000 {
+		compatible = "mediatek,mt6878-disp-mutex";
+		reg = <0x14001000 0x1000>;
+		interrupts = <GIC_SPI 303 IRQ_TYPE_LEVEL_HIGH 0>;
+		clocks = <&mmsys CLK_MM_DISP_MUTEX0>;
+		status = "okay";
+	};
+
+	disp_ovl0_2l: ovl@14002000 {
+		compatible = "mediatek,mt6878-disp-ovl-2l";
+		reg = <0x14002000 0x1000>;
+		interrupts = <GIC_SPI 302 IRQ_TYPE_LEVEL_HIGH 0>;
+		clocks = <&mmsys CLK_MM_DISP_OVL0_2L>;
+		status = "okay";
+	};
+
+	disp_ovl1_2l: ovl@14003000 {
+		compatible = "mediatek,mt6878-disp-ovl-2l";
+		reg = <0x14003000 0x1000>;
+		interrupts = <GIC_SPI 304 IRQ_TYPE_LEVEL_HIGH 0>;
+		clocks = <&mmsys CLK_MM_DISP_OVL1_2L>;
+		status = "okay";
+	};
+
+	disp_ovl2_2l: ovl@14004000 {
+		compatible = "mediatek,mt6878-disp-ovl-2l";
+		reg = <0x14004000 0x1000>;
+		interrupts = <GIC_SPI 305 IRQ_TYPE_LEVEL_HIGH 0>;
+		clocks = <&mmsys CLK_MM_DISP_OVL2_2L>;
+		status = "okay";
+	};
+
+	disp_dsc0: dsc@14019000 {
+		compatible = "mediatek,mt6878-disp-dsc";
+		reg = <0x14019000 0x1000>;
+		interrupts = <GIC_SPI 326 IRQ_TYPE_LEVEL_HIGH 0>;
+		clocks = <&mmsys CLK_MM_DISP_DSC_WRAP0>;
+		status = "okay";
+	};
+
+	dsi0: dsi@1401a000 {
+		compatible = "mediatek,mt6878-dsi";
+		reg = <0x1401a000 0x1000>;
+		interrupts = <GIC_SPI 328 IRQ_TYPE_LEVEL_HIGH 0>;
+		clocks = <&mmsys CLK_MM_DISP_DSI0>,
+			 <&mmsys CLK_MM_DSI0>,
+			 <&mipi_tx0>;
+		clock-names = "engine", "digital", "hs";
+		phys = <&mipi_tx0>;
+		phy-names = "dphy";
+		pinctrl-names = "default";
+		pinctrl-0 = <&display_pins>;
+		/* use mt6878_dsi_driver_data fixed_data_rate (1140 Mbps) for 120Hz */
+		status = "okay";
+
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		ports {
+			#address-cells = <1>;
+			#size-cells = <0>;
+
+			port@1 {
+				reg = <1>;
+
+				dsi0_out: endpoint {
+					remote-endpoint = <&panel_in>;
+				};
+			};
+		};
+
+		panel@0 {
+			compatible = "raydium,rm69220-vxn";
+			reg = <0>;
+			reset-gpios = <&pio 90 GPIO_ACTIVE_HIGH>;
+			vddi-en-gpios = <&pio 32 GPIO_ACTIVE_HIGH>;
+			dvdd-en-gpios = <&pio 193 GPIO_ACTIVE_HIGH>;
+			vci-en-gpios = <&pio 194 GPIO_ACTIVE_HIGH>;
+			raydium,refresh-rate = <120>;
+			status = "okay";
+
+			port {
+				panel_in: endpoint {
+					remote-endpoint = <&dsi0_out>;
+				};
+			};
+		};
+	};
+
+	mipi_tx0: dsi-phy@11e50000 {
+		compatible = "mediatek,mt6878-mipi-tx";
+		reg = <0x11e50000 0x1000>;
+		clocks = <&clk26m>;
+		clock-output-names = "mipi_tx0_pll";
+		#clock-cells = <0>;
+		#phy-cells = <0>;
+		status = "okay";
+	};
+};
+
+#include "mt6878-native-display-dma.dtsi"
+
+
+
+#include "mt6878-galaxian-camera.dtsi"
+
+/ {
+	gpio_usage_mapping: gpio {
+		compatible = "mediatek,gpio_usage_mapping";
+		GPIO-FDD-BAND-SUPPORT-DETECT-3RD-PIN = <&pio 3 0>;
+		GPIO-FDD-BAND-SUPPORT-DETECT-1ST-PIN = <&pio 34 0>;
+		GPIO-FDD-BAND-SUPPORT-DETECT-2ND-PIN = <&pio 36 0>;
+		GPIO-FDD-BAND-SUPPORT-DETECT-4TH-PIN = <&pio 37 0>;
+		GPIO-SIM1-HOT-PLUG = <&pio 46 0>;
+		GPIO-SIM2-HOT-PLUG = <&pio 47 0>;
+		GPIO-SIM1-SCLK = <&pio 83 0>;
+		GPIO-SIM1-SRST = <&pio 84 0>;
+		GPIO-SIM1-SIO = <&pio 85 0>;
+		GPIO-SIM2-SCLK = <&pio 86 0>;
+		GPIO-SIM2-SRST = <&pio 87 0>;
+		GPIO-SIM2-SIO = <&pio 88 0>;
+	};
+
+	md1_sim1_hot_plug_eint: MD1-SIM1-HOT-PLUG-EINT {
+		compatible = "mediatek,md1_sim1_hot_plug_eint-eint";
+		interrupt-parent = <&pio>;
+		interrupts = <0 IRQ_TYPE_LEVEL_LOW>;
+		debounce = <0 10000>;
+		dedicated = <0 0>;
+		src-pin = <0 1>;
+		sockettype = <0 0>;
+		status = "okay";
+	};
+
+	md1_sim2_hot_plug_eint: MD1-SIM2-HOT-PLUG-EINT {
+		compatible = "mediatek,md1_sim2_hot_plug_eint-eint";
+		interrupt-parent = <&pio>;
+		interrupts = <1 IRQ_TYPE_LEVEL_LOW>;
+		debounce = <1 10000>;
+		dedicated = <1 0>;
+		src-pin = <1 2>;
+		sockettype = <1 0>;
+		status = "okay";
+	};
+};
+
+&pio {
+	wlan7207h_wf0: wlan7207h-wf0 {
+		pins-cmd-dat {
+			pinmux = <0x2101>, <0x2201>, <0x2301>, <0x2401>;
+			mapping = <0x00 0x03 0x00>, <0x01 0x02 0x00>,
+				  <0x02 0x04 0x00>, <0x03 0x0b 0x00>;
+		};
+	};
+
+	wlan7207h_wf1: wlan7207h-wf1 {
+		pins-cmd-dat {
+			pinmux = <0x2906>, <0x2a06>, <0x2b06>;
+			mapping = <0x08 0x83 0x00>, <0x09 0x82 0x00>,
+				  <0x0a 0x84 0x00>;
+		};
+	};
+
+	wlan7207c_wf0: wlan7207c-wf0 {
+		pins-cmd-dat {
+			pinmux = <0x2501>, <0xbf03>, <0x2701>, <0x2801>;
+			mapping = <0x04 0x4a 0x00>, <0x14 0x4b 0x00>,
+				  <0x06 0x4c 0x00>, <0x07 0x41 0x00>;
+		};
+	};
+
+	wlan7207c_wf1: wlan7207c-wf1 {
+		pins-cmd-dat {
+			pinmux = <0xbd03>, <0xc003>, <0xbe03>, <0x2601>;
+			mapping = <0x12 0xca 0x00>, <0x15 0xcb 0x00>,
+				  <0x13 0xcc 0x00>, <0x05 0xc1 0x00>;
+		};
+	};
+
+	qm42195_wf0: qm42195-wf0 {
+		pins-cmd-dat {
+			pinmux = <0x2101>, <0x2201>, <0x2301>, <0x2401>;
+			mapping = <0x00 0x03 0x00>, <0x01 0x02 0x00>,
+				  <0x02 0x04 0x00>, <0x03 0x0b 0x00>;
+		};
+	};
+
+	qm42195_wf1: qm42195-wf1 {
+		pins-cmd-dat {
+			pinmux = <0x2906>, <0x2a06>, <0x2b06>;
+			mapping = <0x08 0x83 0x00>, <0x09 0x82 0x00>,
+				  <0x0a 0x84 0x00>;
+		};
+	};
+
+	qm45197_wf0: qm45197-wf0 {
+		pins-cmd-dat {
+			pinmux = <0x2501>, <0xbf03>, <0x2701>;
+			mapping = <0x04 0x4a 0x00>, <0x14 0x4b 0x00>,
+				  <0x06 0x4c 0x00>;
+		};
+	};
+
+	qm45197_wf1: qm45197-wf1 {
+		pins-cmd-dat {
+			pinmux = <0xbd03>, <0xc003>, <0xbe03>;
+			mapping = <0x12 0xca 0x00>, <0x15 0xcb 0x00>,
+				  <0x13 0xcc 0x00>;
+		};
+	};
+
+	sky85320_wf0: sky85320-wf0 {
+		pins-cmd-dat {
+			pinmux = <0x2101>, <0x2201>, <0x2301>, <0x2401>;
+			mapping = <0x00 0x0c 0x00>, <0x01 0x0d 0x00>,
+				  <0x02 0x02 0x00>, <0x03 0x0b 0x00>;
+		};
+	};
+
+	sky85720_wf0: sky85720-wf0 {
+		pins-cmd-dat {
+			pinmux = <0x2501>, <0x2601>;
+			mapping = <0x04 0x47 0x00>, <0x05 0x4b 0x00>;
+		};
+	};
+
+	mxd7751s_wf0: mxd7751s-wf0 {
+		pins-cmd-dat {
+			pinmux = <0x2201>, <0x2301>, <0x2401>, <0x2501>, <0x2601>, <0x2701>;
+			mapping = <0x01 0x0b 0x00>, <0x02 0x0d 0x00>, <0x03 0x0c 0x00>,
+				  <0x04 0x42 0x00>, <0x05 0x45 0x00>, <0x06 0x10 0x00>;
+		};
+	};
+
+	sky85732_wf0: sky85732-wf0 {
+		pins-cmd-dat {
+			pinmux = <0x2501>, <0x2601>;
+			mapping = <0x04 0x47 0x00>, <0x05 0x49 0x00>;
+		};
+	};
+
+	rtc7620_wf0: rtc7620-wf0 {
+		pins-cmd-dat {
+			pinmux = <0x2101>, <0x2201>, <0x2301>;
+			mapping = <0x00 0x06 0x00>, <0x01 0x0b 0x00>,
+				  <0x02 0x01 0x00>;
+		};
+	};
+};
+
+/ {
+	connfem: connfem {
+		compatible = "mediatek,mt6878-connfem";
+		pinctrl-names = "wlan7207h-wlan7207c",
+				"qm42195-qm45197",
+				"sky85320-sky85720",
+				"mxd7751s-mxd7751s",
+				"nofem-sky85732",
+				"nofem-qm45197",
+				"rtc7620-nofem";
+		pinctrl-0 = <&wlan7207h_wf0 &wlan7207h_wf1 &wlan7207c_wf0 &wlan7207c_wf1>;
+		pinctrl-1 = <&qm42195_wf0 &qm42195_wf1 &qm45197_wf0 &qm45197_wf1>;
+		pinctrl-2 = <&sky85320_wf0 &sky85720_wf0>;
+		pinctrl-3 = <&mxd7751s_wf0>;
+		pinctrl-4 = <&sky85732_wf0>;
+		pinctrl-5 = <&qm45197_wf0 &qm45197_wf1>;
+		pinctrl-6 = <&rtc7620_wf0>;
+
+		nofem: nofem {
+			vid = <0x00>;
+			pid = <0x00>;
+		};
+
+		wlan7207h: wlan7207h {
+			vid = <0x02>;
+			pid = <0x04>;
+		};
+
+		wlan7207c: wlan7207c {
+			vid = <0x02>;
+			pid = <0x07>;
+		};
+
+		qm42195: qm42195 {
+			vid = <0x03>;
+			pid = <0x01>;
+		};
+
+		qm45197: qm45197 {
+			vid = <0x03>;
+			pid = <0x02>;
+		};
+
+		sky85320: sky85320 {
+			vid = <0x01>;
+			pid = <0x01>;
+		};
+
+		sky85720: sky85720 {
+			vid = <0x01>;
+			pid = <0x02>;
+		};
+
+		mxd7751s: mxd7751s {
+			vid = <0x04>;
+			pid = <0x01>;
+		};
+
+		sky85732: sky85732 {
+			vid = <0x01>;
+			pid = <0x03>;
+		};
+
+		rtc7620: rtc7620 {
+			vid = <0x06>;
+			pid = <0x01>;
+		};
+
+		epa-elna-mtk {
+			parts = <&nofem>, <&nofem>,
+				<&nofem>, <&nofem>,
+				<&nofem>, <&nofem>,
+				<&mxd7751s>, <&mxd7751s>,
+				<&sky85320>, <&sky85720>,
+				<&sky85320>, <&sky85720>,
+				<&qm42195>, <&qm45197>,
+				<&wlan7207h>, <&wlan7207c>,
+				<&nofem>, <&sky85732>,
+				<&nofem>, <&sky85732>,
+				<&nofem>, <&qm45197>,
+				<&rtc7620>, <&nofem>;
+
+			hwid {
+				gpio = <&pio 131 0>, <&pio 132 0>, <&pio 92 0>;
+			};
+
+			wifi {
+				flags-3 {};
+				flags-4 {};
+				flags-5 {};
+				flags-6 {};
+				flags-7 {};
+				flags-8 {};
+				flags-9 {};
+				flags-10 {};
+				flags-11 {};
+			};
+
+			bt {
+				flags-3 { bypass; };
+				flags-4 { bypass; };
+				flags-5 { bypass; };
+				flags-6 { epa-elna; };
+				flags-7 { epa-elna; };
+				flags-8 { epa-elna; };
+				flags-9 { bypass; };
+				flags-10 { epa-elna; };
+				flags-11 { epa-elna; };
+			};
+		};
+	};
+};
+
+&mt6685_mfd {
+	mt6685_consys: mt6685-consys {
+		compatible = "mediatek,mt6685-consys";
+	};
+
+};
+
+/ {
+	speech_usip_mem: speech-usip-mem {
+		compatible = "mediatek,speech-usip-mem";
+		adsp-phone-call-enh-enable = <0x00>;
+		adsp-ble-phone-call-enable = <0x00>;
+	};
+};

@@ -70,4 +70,10 @@ source "drivers/nfc/st-nci/Kconfig"
 source "drivers/nfc/nxp-nci/Kconfig"
 source "drivers/nfc/s3fwrn5/Kconfig"
 source "drivers/nfc/st95hf/Kconfig"
+config NFC_TMS_THN31
+	tristate "TsingTeng (TMS) THN31 NFC I2C char driver"
+	depends on I2C
+	help
+	  Mainline I2C NCI char driver (/dev/tms_nfc) for TMS THN31 NFC.
+
 endmenu

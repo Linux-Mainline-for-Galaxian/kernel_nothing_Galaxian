@@ -995,6 +995,12 @@ config REGULATOR_MT6363
 	  This driver supports the control of different power rails of device
 	  through regulator interface.
 
+config REGULATOR_MT6369
+	tristate "MediaTek MT6369 PMIC regulators"
+	depends on MFD_MT6369
+	help
+	  Enable support for voltage regulators on MediaTek MT6369 PMICs.
+
 config REGULATOR_MT6370
 	tristate "MT6370 SubPMIC Regulator"
 	depends on MFD_MT6370
@@ -1915,5 +1921,13 @@ config REGULATOR_QCOM_LABIBB
 	  based PMIC implementations. LAB can be used as positive
 	  boost regulator and IBB can be used as a negative boost regulator
 	  for LCD display panel.
+
+config REGULATOR_ET5924A
+	tristate "Etek ET5924A / DIOO DIO8016 camera PMIC regulator"
+	depends on I2C
+	select REGMAP_I2C
+	help
+	  Enable support for the ET5924A / DIO8016 4-channel LDO
+	  camera LDO regulator over I2C.
 
 endif
