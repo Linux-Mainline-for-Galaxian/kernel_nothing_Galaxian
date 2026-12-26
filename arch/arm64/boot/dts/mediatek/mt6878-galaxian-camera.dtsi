@@ -490,6 +490,13 @@
 	clock-frequency = <1000000>;
 	status = "okay";
 
+	vcm_main: lens@c {
+		compatible = "mediatek,pd9302a";
+		reg = <0x0c>;
+		vdd-supply = <&ldo_afvdd_m_tele>;
+		vin-supply = <&camera_common_dovdd>;
+	};
+
 	sensor0: camera-sensor@2d {
 		compatible = "samsung,s5kgn9";
 		reg = <0x2d>;
@@ -504,6 +511,7 @@
 		dvdd-supply = <&ldo_dvdd_m>;
 		dovdd-supply = <&camera_common_dovdd>;
 		afvdd-supply = <&ldo_afvdd_m_tele>;
+		lens-focus = <&vcm_main>;
 
 		clocks = <&topckgen CLK_TOP_CAMTG2_SEL>;
 		assigned-clocks = <&topckgen CLK_TOP_CAMTG2_SEL>;
