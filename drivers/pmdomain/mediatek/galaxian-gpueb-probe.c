@@ -9,6 +9,7 @@
 #include <linux/platform_device.h>
 #include <linux/pm.h>
 #include <linux/pm_domain.h>
+#include <linux/workqueue.h>
 
 #define GPUEB_GPR_PA		0x13c3fd1cULL
 #define GPUEB_GPR_SIZE		0x64
@@ -35,6 +36,8 @@ struct galaxian_gpueb_pd {
 	bool powered;
 	bool suspended;
 	bool was_powered;
+	struct delayed_work boost_work;
+	int boost_retries;
 };
 
 static void gpueb_rx_cb(struct mbox_client *cl, void *mssg)
@@ -100,6 +103,10 @@ static int gpueb_pd_set_locked(struct galaxian_gpueb_pd *gp, bool on)
 				 readl(gp->shared + 0x04), readl(gp->shared + 0x0c),
 				 readl(gp->shared + 0x44), readl(gp->shared + 0x48),
 				 readl(gp->shared + 0x5c));
+			if (readl(gp->shared + 0x04) != 0) {
+				gp->boost_retries = 0;
+				schedule_delayed_work(&gp->boost_work, msecs_to_jiffies(100));
+			}
 		}
 	}
 	return ret;
@@ -128,6 +135,84 @@ static int gpueb_pd_power_off(struct generic_pm_domain *domain)
 	return gpueb_pd_set(domain, false);
 }
 
+
+
+static void gpueb_boost_work_fn(struct work_struct *work)
+{
+	struct galaxian_gpueb_pd *gp =
+		container_of(to_delayed_work(work), struct galaxian_gpueb_pd, boost_work);
+	u32 tx_opp[GPUEB_WORDS] = {};
+	u32 opp;
+
+	mutex_lock(&gp->lock);
+	if (!gp->powered || gp->suspended) {
+		mutex_unlock(&gp->lock);
+		return;
+	}
+	opp = readl(gp->shared + 0x04);
+	if (opp != 0) {
+		tx_opp[0] = gp->magic;
+		tx_opp[1] = 8; /* CMD_COMMIT */
+		tx_opp[2] = 0; /* TARGET_DEFAULT */
+		tx_opp[4] = 0; /* OPP 0 (max freq) */
+		gpueb_xfer_locked(gp, tx_opp, "CMD_COMMIT_RETRY(0)");
+		opp = readl(gp->shared + 0x04);
+		dev_info(gp->dev, "GPUEB retry %d: opp=%u/%u fgpu=%ukHz vgpu=%u\n",
+			 gp->boost_retries, opp, readl(gp->shared + 0x0c),
+			 readl(gp->shared + 0x44), readl(gp->shared + 0x5c));
+		if (opp != 0 && gp->boost_retries < 8) {
+			gp->boost_retries++;
+			schedule_delayed_work(&gp->boost_work, msecs_to_jiffies(500));
+		}
+	}
+	mutex_unlock(&gp->lock);
+}
+
+static ssize_t status_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct galaxian_gpueb_pd *gp = dev_get_drvdata(dev);
+	int len = 0, i;
+
+	len += sysfs_emit_at(buf, len, "powered=%d opp=%u/%u fgpu=%ukHz fstack=%ukHz vgpu=%u\n",
+			     gp->powered, readl(gp->shared + 0x04), readl(gp->shared + 0x0c),
+			     readl(gp->shared + 0x44), readl(gp->shared + 0x48),
+			     readl(gp->shared + 0x5c));
+	for (i = 0; i < 64; i += 8) {
+		len += sysfs_emit_at(buf, len, "%02x: %08x %08x %08x %08x %08x %08x %08x %08x\n",
+				     i * 4,
+				     readl(gp->shared + (i + 0) * 4), readl(gp->shared + (i + 1) * 4),
+				     readl(gp->shared + (i + 2) * 4), readl(gp->shared + (i + 3) * 4),
+				     readl(gp->shared + (i + 4) * 4), readl(gp->shared + (i + 5) * 4),
+				     readl(gp->shared + (i + 6) * 4), readl(gp->shared + (i + 7) * 4));
+	}
+	return len;
+}
+static DEVICE_ATTR_RO(status);
+
+static ssize_t cmd_store(struct device *dev, struct device_attribute *attr,
+			 const char *buf, size_t count)
+{
+	struct galaxian_gpueb_pd *gp = dev_get_drvdata(dev);
+	u32 tx[GPUEB_WORDS] = {};
+	u32 c1 = 0, c2 = 0, c3 = 0, c4 = 0, c5 = 0;
+	int n, ret;
+
+	n = sscanf(buf, "%u %u %u %u %u", &c1, &c2, &c3, &c4, &c5);
+	if (n < 1)
+		return -EINVAL;
+	tx[0] = gp->magic;
+	tx[1] = c1;
+	tx[2] = c2;
+	tx[3] = c3;
+	tx[4] = c4;
+	tx[5] = c5;
+	mutex_lock(&gp->lock);
+	ret = gpueb_xfer_locked(gp, tx, "SYSFS_CMD");
+	mutex_unlock(&gp->lock);
+	return ret ? ret : count;
+}
+static DEVICE_ATTR_WO(cmd);
+
 static int gpueb_probe_drv(struct platform_device *pdev)
 {
 	struct device *dev = &pdev->dev;
@@ -143,6 +228,7 @@ static int gpueb_probe_drv(struct platform_device *pdev)
 	gp->dev = dev;
 	mutex_init(&gp->lock);
 	init_completion(&gp->rx_done);
+	INIT_DELAYED_WORK(&gp->boost_work, gpueb_boost_work_fn);
 	gp->client.dev = dev;
 	gp->client.rx_callback = gpueb_rx_cb;
 	gp->client.tx_block = true;
@@ -206,6 +292,8 @@ static int gpueb_probe_drv(struct platform_device *pdev)
 	}
 
 	platform_set_drvdata(pdev, gp);
+	device_create_file(dev, &dev_attr_status);
+	device_create_file(dev, &dev_attr_cmd);
 	return 0;
 }
 
@@ -214,6 +302,7 @@ static int gpueb_probe_suspend(struct device *dev)
 	struct galaxian_gpueb_pd *gp = dev_get_drvdata(dev);
 	int ret = 0;
 
+	cancel_delayed_work_sync(&gp->boost_work);
 	mutex_lock(&gp->lock);
 	gp->was_powered = gp->powered;
 	gp->suspended = true;
