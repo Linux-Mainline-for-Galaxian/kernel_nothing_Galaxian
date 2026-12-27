@@ -607,4 +607,5 @@ config GOODIX_FP_TEE
 	help
 	  Goodix optical fingerprint sensor driver (TEE mode).
 
+source "drivers/misc/mediatek/Kconfig"
 endmenu

@@ -1,0 +1,11 @@
+config MTK_SCP_RV
+	bool "MediaTek SCP RV (minimal) support"
+	depends on MTK_TINYSYS_IPI
+
+config MTK_SENSOR_SUPPORT
+	bool "MediaTek Sensor 2.0 HF Manager"
+	default n
+
+config MTK_SENSORHUB
+	bool "MediaTek Sensorhub (SCP) support"
+	depends on MTK_SCP_RV && MTK_SENSOR_SUPPORT

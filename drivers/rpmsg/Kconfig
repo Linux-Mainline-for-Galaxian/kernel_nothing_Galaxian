@@ -82,3 +82,7 @@ config RPMSG_VIRTIO
 	select VIRTIO
 
 endmenu
+
+config MTK_RPMSG_MBOX
+	bool "MediaTek Mailbox RPMSG support"
+	depends on RPMSG && MTK_MBOX

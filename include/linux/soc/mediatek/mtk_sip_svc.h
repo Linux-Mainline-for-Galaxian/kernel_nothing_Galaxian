@@ -16,6 +16,8 @@
 #define MTK_SIP_SMC_CONVENTION          ARM_SMCCC_SMC_64
 #else
 #define MTK_SIP_SMC_CONVENTION          ARM_SMCCC_SMC_32
+#define MTK_SIP_TINYSYS_SCP_CONTROL	MTK_SIP_SMC_CMD(0x528)
+
 #endif
 
 #define MTK_SIP_SMC_CMD(fn_id) \
@@ -33,5 +35,7 @@
 
 /* Hardware clock control framework */
 #define MTK_SIP_KERNEL_HWCCF_CONTROL	MTK_SIP_SMC_CMD(0x540)
+
+#define MTK_SIP_TINYSYS_SCP_CONTROL	MTK_SIP_SMC_CMD(0x528)
 
 #endif

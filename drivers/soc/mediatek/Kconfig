@@ -90,3 +90,11 @@ config MTK_SOCINFO
 	  manufacturer name, marketing name and soc name.
 
 endmenu
+
+config MTK_MBOX
+	bool "MediaTek Tinysys Mailbox support"
+	depends on ARCH_MEDIATEK || COMPILE_TEST
+
+config MTK_TINYSYS_IPI
+	bool "MediaTek Tinysys IPI support"
+	depends on MTK_MBOX && MTK_RPMSG_MBOX
