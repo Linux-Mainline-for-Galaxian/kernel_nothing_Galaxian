@@ -68,6 +68,11 @@
 			reg = <0x0 0xf9000000 0x0 0x100000>;
 			no-map;
 		};
+
+		galaxian_adsp_mpu_tail: mblock-galaxian-adsp@9eb40000 {
+			reg = <0x0 0x9eb40000 0x0 0x30000>;
+			no-map;
+		};
 	};
 
 	gpio_keys: gpio-keys {
