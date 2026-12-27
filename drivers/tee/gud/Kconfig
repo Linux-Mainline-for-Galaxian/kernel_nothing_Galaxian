@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0
+config TRUSTONIC_TEE
+	tristate "Trustonic MobiCore TEE Driver (Kinibi 600)"
+	depends on ARM || ARM64
+	help
+	  Enable Trustonic MobiCore TEE driver (mcDrvModule) providing
+	  /dev/mobicore and /dev/mobicore-user for Trustonic Kinibi TEE.
+
+config TRUSTONIC_TEE_DEBUG
+	bool "Trustonic TEE driver debug mode"
+	depends on TRUSTONIC_TEE
+	default n

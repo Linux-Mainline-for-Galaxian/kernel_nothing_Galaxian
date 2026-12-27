@@ -17,7 +17,10 @@
 #include <linux/regulator/consumer.h>
 #include <linux/slab.h>
 #include <linux/platform_data/spi-mt65xx.h>
+#include <linux/goodix_fp_notify.h>
+#include <linux/proc_fs.h>
 #include <linux/spi/spi.h>
+#include <linux/uaccess.h>
 
 #define FTS_SPI_RETRY_COUNT		3
 #define FTS_CS_HIGH_DELAY_US		150
@@ -51,6 +54,11 @@
 #define FTS_FLAG_UP			0x01
 #define FTS_FLAG_CONTACT		0x02
 
+
+#define FT3683G_FOD_X		540
+#define FT3683G_FOD_Y		2176
+#define FT3683G_FOD_R_SQ	(120 * 120)
+
 struct ft3683g_ts {
 	struct spi_device *spi;
 	struct mtk_chip_config mtk_cfg;
@@ -65,6 +73,9 @@ struct ft3683g_ts {
 	u8 *touch_buf;
 	u32 max_touches;
 	unsigned long active_slots;
+	bool fod_down;
+	int fod_x;
+	int fod_y;
 };
 
 static u16 ft3683g_crc_kermit(const u8 *data, size_t len)
@@ -213,6 +224,41 @@ static void ft3683g_reset(struct ft3683g_ts *ts, unsigned int wait_ms)
 		msleep(wait_ms);
 }
 
+static unsigned int g_fod_mode;
+static struct ft3683g_ts *g_ft3683g_ts;
+
+static bool ft3683g_in_fod_area(int x, int y)
+{
+	int dx = x - FT3683G_FOD_X;
+	int dy = y - FT3683G_FOD_Y;
+
+	return (dx * dx + dy * dy) <= FT3683G_FOD_R_SQ;
+}
+
+static void ft3683g_update_fod(struct ft3683g_ts *ts, bool hit, int x, int y)
+{
+	/*
+	 * fod_mode values from Nothing/Goodix HAL:
+	 *  0: disable FOD (with TP power off)
+	 *  1: enable FOD
+	 *  2: post unlock/enroll success (only report FOD up on finger lift)
+	 *  3: disable FOD (without TP power off)
+	 */
+	if (g_fod_mode == 1 && hit) {
+		if (!ts->fod_down) {
+			ts->fod_down = true;
+			ts->fod_x = x;
+			ts->fod_y = y;
+			goodix_fp_notify_finger(true, x, y);
+			rm69220_lhbm_control(true);
+		}
+	} else if (ts->fod_down && (!hit || (g_fod_mode != 1 && g_fod_mode != 2))) {
+		ts->fod_down = false;
+		goodix_fp_notify_finger(false, ts->fod_x, ts->fod_y);
+		rm69220_lhbm_control(false);
+	}
+}
+
 static void ft3683g_release_all(struct ft3683g_ts *ts)
 {
 	unsigned int i;
@@ -224,6 +270,7 @@ static void ft3683g_release_all(struct ft3683g_ts *ts)
 	input_report_key(ts->input, BTN_TOUCH, 0);
 	input_sync(ts->input);
 	ts->active_slots = 0;
+	ft3683g_update_fod(ts, false, 0, 0);
 }
 
 static void ft3683g_report_v1(struct ft3683g_ts *ts, const u8 *buf)
@@ -231,6 +278,8 @@ static void ft3683g_report_v1(struct ft3683g_ts *ts, const u8 *buf)
 	unsigned int finger_num = buf[1] & 0x0f;
 	unsigned long down_slots = 0;
 	unsigned int i;
+	bool fod_hit = false;
+	int fod_x = 0, fod_y = 0;
 
 	if (finger_num > ts->max_touches)
 		return;
@@ -257,6 +306,11 @@ static void ft3683g_report_v1(struct ft3683g_ts *ts, const u8 *buf)
 			input_report_abs(ts->input, ABS_MT_TOUCH_MAJOR, area);
 			input_report_abs(ts->input, ABS_MT_TOUCH_MINOR, area);
 			down_slots |= BIT(id);
+			if (!fod_hit && ft3683g_in_fod_area(x, y)) {
+				fod_hit = true;
+				fod_x = x;
+				fod_y = y;
+			}
 		} else {
 			input_mt_report_slot_state(ts->input, MT_TOOL_FINGER, false);
 		}
@@ -272,6 +326,7 @@ static void ft3683g_report_v1(struct ft3683g_ts *ts, const u8 *buf)
 	ts->active_slots = down_slots;
 	input_report_key(ts->input, BTN_TOUCH, down_slots != 0);
 	input_sync(ts->input);
+	ft3683g_update_fod(ts, fod_hit, fod_x, fod_y);
 }
 
 static void ft3683g_report_v2(struct ft3683g_ts *ts, const u8 *buf)
@@ -279,6 +334,8 @@ static void ft3683g_report_v2(struct ft3683g_ts *ts, const u8 *buf)
 	unsigned int event_num = buf[1] & 0x0f;
 	unsigned long down_slots = 0;
 	unsigned int i;
+	bool fod_hit = false;
+	int fod_x = 0, fod_y = 0;
 
 	if (!event_num || event_num > ts->max_touches)
 		return;
@@ -310,6 +367,11 @@ static void ft3683g_report_v2(struct ft3683g_ts *ts, const u8 *buf)
 			input_report_abs(ts->input, ABS_MT_TOUCH_MAJOR, area);
 			input_report_abs(ts->input, ABS_MT_TOUCH_MINOR, minor);
 			down_slots |= BIT(id);
+			if (!fod_hit && ft3683g_in_fod_area(x, y)) {
+				fod_hit = true;
+				fod_x = x;
+				fod_y = y;
+			}
 		} else {
 			input_mt_report_slot_state(ts->input, MT_TOOL_FINGER, false);
 		}
@@ -325,6 +387,7 @@ static void ft3683g_report_v2(struct ft3683g_ts *ts, const u8 *buf)
 	ts->active_slots = down_slots;
 	input_report_key(ts->input, BTN_TOUCH, down_slots != 0);
 	input_sync(ts->input);
+	ft3683g_update_fod(ts, fod_hit, fod_x, fod_y);
 }
 
 static irqreturn_t ft3683g_irq_thread(int irq, void *data)
@@ -355,6 +418,40 @@ static void ft3683g_regulator_disable(void *data)
 {
 	regulator_disable(data);
 }
+
+static struct proc_dir_entry *g_tp_proc_dir;
+
+static ssize_t fod_mode_read(struct file *file, char __user *buf, size_t count, loff_t *ppos)
+{
+	char tmp[16];
+	int len = scnprintf(tmp, sizeof(tmp), "%u\n", g_fod_mode);
+
+	return simple_read_from_buffer(buf, count, ppos, tmp, len);
+}
+
+static ssize_t fod_mode_write(struct file *file, const char __user *buf, size_t count, loff_t *ppos)
+{
+	char tmp[16];
+	size_t n = min(count, sizeof(tmp) - 1);
+	unsigned int val;
+
+	if (copy_from_user(tmp, buf, n))
+		return -EFAULT;
+	tmp[n] = 0;
+	if (!kstrtouint(strim(tmp), 0, &val)) {
+		g_fod_mode = val;
+		if (g_fod_mode != 1 && g_fod_mode != 2 && g_ft3683g_ts)
+			ft3683g_update_fod(g_ft3683g_ts, false, 0, 0);
+		else if (g_fod_mode == 2 && g_ft3683g_ts && g_ft3683g_ts->fod_down)
+			rm69220_lhbm_control(false);
+	}
+	return count;
+}
+
+static const struct proc_ops fod_mode_proc_ops = {
+	.proc_read = fod_mode_read,
+	.proc_write = fod_mode_write,
+};
 
 static int ft3683g_probe(struct spi_device *spi)
 {
@@ -467,6 +564,11 @@ static int ft3683g_probe(struct spi_device *spi)
 	ret = input_register_device(ts->input);
 	if (ret)
 		return dev_err_probe(dev, ret, "failed to register input device\n");
+
+	g_ft3683g_ts = ts;
+	g_tp_proc_dir = proc_mkdir("touchpanel", NULL);
+	if (g_tp_proc_dir)
+		proc_create("fod_mode", 0666, g_tp_proc_dir, &fod_mode_proc_ops);
 
 	dev_info(dev, "FT3683G ready (id=%02x:%02x fw=%#02x vendor=%#02x)\n",
 		 idh, idl, fw_ver, vendor);

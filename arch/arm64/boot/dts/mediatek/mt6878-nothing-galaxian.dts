@@ -842,3 +842,68 @@
 		};
 	};
 };
+
+&mt6369_vfp {
+	regulator-min-microvolt = <3300000>;
+	regulator-max-microvolt = <3300000>;
+};
+
+&pio {
+	fp_pins_default: fp-default {
+		pins-irq {
+			pinmux = <PINMUX_GPIO18__FUNC_GPIO18>;
+			input-enable;
+			bias-disable;
+		};
+
+		pins-reset {
+			pinmux = <PINMUX_GPIO31__FUNC_GPIO31>;
+			output-high;
+		};
+
+		pins-spi-cs {
+			pinmux = <PINMUX_GPIO61__FUNC_SPI1_CSB>;
+			bias-pull-up;
+		};
+
+		pins-spi-ck {
+			pinmux = <PINMUX_GPIO60__FUNC_SPI1_CLK>;
+			bias-pull-up;
+			drive-strength = <3>;
+		};
+
+		pins-spi-mi {
+			pinmux = <PINMUX_GPIO63__FUNC_SPI1_MI>;
+			bias-pull-up;
+		};
+
+		pins-spi-mo {
+			pinmux = <PINMUX_GPIO62__FUNC_SPI1_MO>;
+			bias-pull-down;
+			drive-strength = <1>;
+		};
+	};
+};
+
+&{/} {
+	mobicore {
+		compatible = "trustonic,mobicore";
+		interrupts = <GIC_SPI 112 IRQ_TYPE_EDGE_RISING 0>;
+		trustonic,real-drv = <1>;
+	};
+
+	goodix_fp {
+		compatible = "goodix,goodix-fp";
+		vfp-supply = <&mt6369_vfp>;
+		reset-gpios = <&pio 31 GPIO_ACTIVE_HIGH>;
+		interrupt-parent = <&pio>;
+		interrupts = <18 IRQ_TYPE_EDGE_RISING>;
+		clocks = <&topckgen CLK_TOP_MAINPLL_D6_D2>,
+			 <&topckgen CLK_TOP_SPI1_SEL>,
+			 <&pericfg_ao CLK_PERAOP_SPI1_B>;
+		clock-names = "parent-clk", "sel-clk", "spi-clk";
+		pinctrl-names = "default";
+		pinctrl-0 = <&fp_pins_default>;
+		status = "okay";
+	};
+};

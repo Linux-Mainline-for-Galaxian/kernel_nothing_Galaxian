@@ -48,7 +48,7 @@
 
 #include "common.h"
 
-#define FFA_DRIVER_VERSION	FFA_VERSION_1_2
+#define FFA_DRIVER_VERSION	FFA_VERSION_1_0
 #define FFA_MIN_VERSION		FFA_VERSION_1_0
 #define FFA_PLATFORM_NAME	"arm-ffa"
 
@@ -2161,13 +2161,13 @@ static int ffa_probe(struct platform_device *pdev)
 	}
 
 	rxtx_bufsz = min_not_zero(PAGE_ALIGN(rxtx_min_bufsz), rxtx_max_bufsz);
-	drv_info->rx_buffer = alloc_pages_exact(rxtx_bufsz, GFP_KERNEL);
+	drv_info->rx_buffer = alloc_pages_exact(rxtx_bufsz, GFP_KERNEL | GFP_DMA32);
 	if (!drv_info->rx_buffer) {
 		ret = -ENOMEM;
 		goto free_drv_info;
 	}
 
-	drv_info->tx_buffer = alloc_pages_exact(rxtx_bufsz, GFP_KERNEL);
+	drv_info->tx_buffer = alloc_pages_exact(rxtx_bufsz, GFP_KERNEL | GFP_DMA32);
 	if (!drv_info->tx_buffer) {
 		ret = -ENOMEM;
 		goto free_pages;

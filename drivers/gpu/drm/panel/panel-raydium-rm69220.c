@@ -8,7 +8,10 @@
 #include <linux/gpio/consumer.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/goodix_fp_notify.h>
+#include <linux/kobject.h>
 #include <linux/of.h>
+#include <linux/platform_device.h>
 
 #include <drm/display/drm_dsc.h>
 #include <drm/display/drm_dsc_helper.h>
@@ -52,7 +55,14 @@ struct rm69220 {
 	bool handoff_done;
 	bool prepared;
 	bool enabled;
+	bool lhbm_en;
+	bool lhbm_wanted;
+	u16 current_bl;
+	struct kobject *fp_kobj;
+	struct platform_device *display_id_pdev;
 };
+
+static struct rm69220 *g_rm69220;
 
 static inline struct rm69220 *to_rm69220(struct drm_panel *panel)
 {
@@ -424,12 +434,118 @@ static void rm69220_reset(struct rm69220 *ctx)
 
 static int rm69220_set_brightness(struct rm69220 *ctx, u16 brightness)
 {
+	static const u8 page0[] = { 0xfe, 0x00 };
 	u8 cmd[3] = { 0x51, (brightness >> 8) & 0x0f, brightness & 0xff };
 	int ret;
 
+	if (brightness > RM69220_MAX_BRIGHTNESS)
+		brightness = RM69220_MAX_BRIGHTNESS;
+	cmd[1] = (brightness >> 8) & 0x0f;
+	cmd[2] = brightness & 0xff;
+	mipi_dsi_dcs_write_buffer(ctx->dsi, page0, sizeof(page0));
 	ret = mipi_dsi_dcs_write_buffer(ctx->dsi, cmd, sizeof(cmd));
+	if (ret >= 0)
+		ctx->current_bl = brightness;
 	return ret < 0 ? ret : 0;
 }
+
+static int rm69220_set_lhbm(struct rm69220 *ctx, bool en)
+{
+	static const u8 page0[] = { 0xfe, 0x00 };
+	static const u8 lhbm_on_rate[] = { 0x2f, 0x00 };
+	static const u8 lhbm_on_cmd[] = { 0x83, 0x01 };
+	static const u8 lhbm_off_cmd[] = { 0x83, 0x00 };
+	u8 lhbm_off_rate[2] = { 0x2f, ctx->refresh_rate == 120 ? 0x05 : 0x07 };
+
+	ctx->lhbm_wanted = en;
+	if (!ctx->prepared || ctx->lhbm_en == en)
+		return 0;
+
+	mipi_dsi_dcs_write_buffer(ctx->dsi, page0, sizeof(page0));
+	if (en) {
+		mipi_dsi_dcs_write_buffer(ctx->dsi, lhbm_on_rate, sizeof(lhbm_on_rate));
+		mipi_dsi_dcs_write_buffer(ctx->dsi, lhbm_on_cmd, sizeof(lhbm_on_cmd));
+		usleep_range(16000, 18000);
+	} else {
+		mipi_dsi_dcs_write_buffer(ctx->dsi, lhbm_off_cmd, sizeof(lhbm_off_cmd));
+		mipi_dsi_dcs_write_buffer(ctx->dsi, lhbm_off_rate, sizeof(lhbm_off_rate));
+	}
+	ctx->lhbm_en = en;
+	goodix_fp_notify_ui(en);
+	return 0;
+}
+
+void rm69220_lhbm_control(bool en)
+{
+	struct rm69220 *ctx = g_rm69220;
+
+	if (!ctx)
+		return;
+	mutex_lock(&ctx->lock);
+	rm69220_set_lhbm(ctx, en);
+	mutex_unlock(&ctx->lock);
+}
+EXPORT_SYMBOL_GPL(rm69220_lhbm_control);
+
+static ssize_t fp_status_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf)
+{
+	struct rm69220 *ctx = g_rm69220;
+
+	return sysfs_emit(buf, "hbm state: %d\n", ctx ? ctx->lhbm_en : 0);
+}
+
+static ssize_t fp_status_store(struct kobject *kobj, struct kobj_attribute *attr,
+			       const char *buf, size_t count)
+{
+	struct rm69220 *ctx = g_rm69220;
+	unsigned long val;
+	int ret;
+
+	if (!ctx)
+		return -ENODEV;
+
+	ret = kstrtoul(buf, 0, &val);
+	if (ret)
+		return ret;
+
+	mutex_lock(&ctx->lock);
+	rm69220_set_lhbm(ctx, val != 0);
+	mutex_unlock(&ctx->lock);
+	return count;
+}
+
+static struct kobj_attribute rm69220_fp_status_attr =
+	__ATTR(fp_status, 0664, fp_status_show, fp_status_store);
+
+static ssize_t brightnessid_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct rm69220 *ctx = g_rm69220;
+
+	return sysfs_emit(buf, "%u\n", ctx ? ctx->current_bl : 0);
+}
+
+static ssize_t brightnessid_store(struct device *dev, struct device_attribute *attr,
+				  const char *buf, size_t count)
+{
+	struct rm69220 *ctx = g_rm69220;
+	unsigned int val;
+	int ret;
+
+	if (!ctx)
+		return -ENODEV;
+
+	ret = kstrtouint(buf, 10, &val);
+	if (ret)
+		return ret;
+
+	mutex_lock(&ctx->lock);
+	if (ctx->prepared)
+		rm69220_set_brightness(ctx, val);
+	mutex_unlock(&ctx->lock);
+	return count;
+}
+
+static DEVICE_ATTR_RW(brightnessid);
 
 static int rm69220_prepare(struct drm_panel *panel)
 {
@@ -453,8 +569,14 @@ static int rm69220_prepare(struct drm_panel *panel)
 	mipi_dsi_dcs_set_display_on(ctx->dsi);
 	rm69220_set_brightness(ctx, backlight_get_brightness(ctx->backlight));
 
+	mutex_lock(&ctx->lock);
 	ctx->prepared = true;
 	ctx->enabled = false;
+	ctx->lhbm_en = false;
+	goodix_fp_notify_screen(true);
+	if (ctx->lhbm_wanted)
+		rm69220_set_lhbm(ctx, true);
+	mutex_unlock(&ctx->lock);
 	return 0;
 }
 
@@ -492,7 +614,11 @@ static int rm69220_unprepare(struct drm_panel *panel)
 	mipi_dsi_dcs_set_display_off(ctx->dsi);
 	msleep(20);
 	/* Keep lk_a rail and sleep state intact across blank/unprepare */
+	mutex_lock(&ctx->lock);
+	ctx->lhbm_en = false;
 	ctx->prepared = false;
+	mutex_unlock(&ctx->lock);
+	goodix_fp_notify_screen(false);
 	return 0;
 }
 
@@ -640,6 +766,20 @@ static int rm69220_probe(struct mipi_dsi_device *dsi)
 		return ret;
 	}
 
+	g_rm69220 = ctx;
+	ctx->fp_kobj = kobject_create_and_add("panel_feature", NULL);
+	if (ctx->fp_kobj)
+		if (sysfs_create_file(ctx->fp_kobj, &rm69220_fp_status_attr.attr))
+			dev_warn(dev, "failed to create fp_status sysfs\n");
+
+	ctx->display_id_pdev = platform_device_register_simple("display_id", -1, NULL, 0);
+	if (!IS_ERR(ctx->display_id_pdev)) {
+		if (device_create_file(&ctx->display_id_pdev->dev, &dev_attr_brightnessid))
+			dev_warn(dev, "failed to create brightnessid sysfs\n");
+	} else {
+		ctx->display_id_pdev = NULL;
+	}
+
 	return 0;
 }
 
@@ -647,6 +787,16 @@ static void rm69220_remove(struct mipi_dsi_device *dsi)
 {
 	struct rm69220 *ctx = mipi_dsi_get_drvdata(dsi);
 
+	if (ctx->display_id_pdev) {
+		device_remove_file(&ctx->display_id_pdev->dev, &dev_attr_brightnessid);
+		platform_device_unregister(ctx->display_id_pdev);
+	}
+	if (ctx->fp_kobj) {
+		sysfs_remove_file(ctx->fp_kobj, &rm69220_fp_status_attr.attr);
+		kobject_put(ctx->fp_kobj);
+	}
+	if (g_rm69220 == ctx)
+		g_rm69220 = NULL;
 	mipi_dsi_detach(dsi);
 	drm_panel_remove(&ctx->panel);
 }
