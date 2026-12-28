@@ -1069,3 +1069,10 @@ comment "Simatic LED drivers"
 source "drivers/leds/simatic/Kconfig"
 
 endif # NEW_LEDS
+
+config LEDS_NOTH
+	tristate "Nothing Galaxian Glyph breathing LED support"
+	depends on LEDS_CLASS && REGULATOR && OF
+	help
+	  Support for the regulator-backed Glyph LED (/sys/class/leds/noth_leds/state)
+	  on Nothing Phone 3a Lite (Galaxian).

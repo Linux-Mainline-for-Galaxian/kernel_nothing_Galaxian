@@ -553,8 +553,11 @@ static int rm69220_prepare(struct drm_panel *panel)
 	static const u8 page0[] = { 0xfe, 0x00 };
 	u8 rate_cmd[2] = { 0x2f, ctx->refresh_rate == 120 ? 0x05 : 0x07 };
 
-	if (ctx->prepared)
+	mutex_lock(&ctx->lock);
+	if (ctx->prepared) {
+		mutex_unlock(&ctx->lock);
 		return 0;
+	}
 
 	if (!ctx->handoff_done) {
 		mipi_dsi_dcs_set_display_off(ctx->dsi);
@@ -569,14 +572,13 @@ static int rm69220_prepare(struct drm_panel *panel)
 	mipi_dsi_dcs_set_display_on(ctx->dsi);
 	rm69220_set_brightness(ctx, backlight_get_brightness(ctx->backlight));
 
-	mutex_lock(&ctx->lock);
 	ctx->prepared = true;
 	ctx->enabled = false;
 	ctx->lhbm_en = false;
-	goodix_fp_notify_screen(true);
 	if (ctx->lhbm_wanted)
 		rm69220_set_lhbm(ctx, true);
 	mutex_unlock(&ctx->lock);
+	goodix_fp_notify_screen(true);
 	return 0;
 }
 
@@ -608,15 +610,17 @@ static int rm69220_unprepare(struct drm_panel *panel)
 {
 	struct rm69220 *ctx = to_rm69220(panel);
 
-	if (!ctx->prepared)
+	mutex_lock(&ctx->lock);
+	if (!ctx->prepared) {
+		mutex_unlock(&ctx->lock);
 		return 0;
+	}
 
+	ctx->lhbm_en = false;
+	ctx->prepared = false;
 	mipi_dsi_dcs_set_display_off(ctx->dsi);
 	msleep(20);
 	/* Keep lk_a rail and sleep state intact across blank/unprepare */
-	mutex_lock(&ctx->lock);
-	ctx->lhbm_en = false;
-	ctx->prepared = false;
 	mutex_unlock(&ctx->lock);
 	goodix_fp_notify_screen(false);
 	return 0;

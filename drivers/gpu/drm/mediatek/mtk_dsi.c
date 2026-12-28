@@ -260,6 +260,7 @@ struct mtk_dsi {
 	unsigned int lanes;
 	struct videomode vm;
 	struct mtk_phy_timing phy_timing;
+	struct mutex cmd_lock;
 	int refcount;
 	bool enabled;
 	bool lanes_ready;
@@ -907,11 +908,16 @@ err_refcount:
 
 static void mtk_dsi_poweroff(struct mtk_dsi *dsi)
 {
-	if (WARN_ON(dsi->refcount == 0))
+	mutex_lock(&dsi->cmd_lock);
+	if (WARN_ON(dsi->refcount == 0)) {
+		mutex_unlock(&dsi->cmd_lock);
 		return;
+	}
 
-	if (--dsi->refcount != 0)
+	if (--dsi->refcount != 0) {
+		mutex_unlock(&dsi->cmd_lock);
 		return;
+	}
 
 	/*
 	 * mtk_dsi_stop() and mtk_dsi_start() is asymmetric, since
@@ -937,6 +943,7 @@ static void mtk_dsi_poweroff(struct mtk_dsi *dsi)
 	phy_power_off(dsi->phy);
 
 	dsi->lanes_ready = false;
+	mutex_unlock(&dsi->cmd_lock);
 }
 
 static void mtk_output_dsi_enable(struct mtk_dsi *dsi)
@@ -1367,11 +1374,20 @@ static ssize_t mtk_dsi_host_transfer(struct mipi_dsi_host *host,
 	u32 dsi_mode;
 	int ret, i;
 
+	mutex_lock(&dsi->cmd_lock);
+	if (dsi->refcount == 0) {
+		mutex_unlock(&dsi->cmd_lock);
+		return -EIO;
+	}
+
 	dsi_mode = readl(dsi->regs + DSI_MODE_CTRL);
 	if ((dsi_mode & MODE) && !MTK_DSI_HOST_IS_READ(msg->type) &&
 	    msg->tx_len > 0 && msg->tx_len <= 64 &&
-	    dsi->driver_data->reg_vm_cmd_data0_off)
-		return mtk_dsi_host_send_vm_cmd(dsi, msg);
+	    dsi->driver_data->reg_vm_cmd_data0_off) {
+		recv_cnt = mtk_dsi_host_send_vm_cmd(dsi, msg);
+		mutex_unlock(&dsi->cmd_lock);
+		return recv_cnt;
+	}
 
 	if (dsi_mode & MODE) {
 		mtk_dsi_stop(dsi);
@@ -1428,6 +1444,7 @@ restore_dsi_mode:
 		mtk_dsi_start(dsi);
 	}
 
+	mutex_unlock(&dsi->cmd_lock);
 	return ret < 0 ? ret : recv_cnt;
 }
 
@@ -1449,6 +1466,7 @@ static int mtk_dsi_probe(struct platform_device *pdev)
 	if (IS_ERR(dsi))
 		return PTR_ERR(dsi);
 
+	mutex_init(&dsi->cmd_lock);
 	dsi->driver_data = of_device_get_match_data(dev);
 
 	dsi->engine_clk = devm_clk_get(dev, "engine");

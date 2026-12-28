@@ -128,3 +128,4 @@ obj-y					+= blink/
 
 # Simatic LED drivers
 obj-y					+= simatic/
+obj-$(CONFIG_LEDS_NOTH)			+= leds-noth.o

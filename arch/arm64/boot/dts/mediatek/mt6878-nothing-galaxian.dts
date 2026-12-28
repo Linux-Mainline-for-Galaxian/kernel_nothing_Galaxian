@@ -972,3 +972,18 @@
 		status = "okay";
 	};
 };
+
+&mt6369_vibr {
+	/delete-property/ regulator-always-on;
+	/delete-property/ regulator-boot-on;
+	regulator-min-microvolt = <3300000>;
+	regulator-max-microvolt = <3300000>;
+};
+
+&{/} {
+	breathing_lights: breathing-lights {
+		compatible = "breathing,lights";
+		vdd-supply = <&mt6369_vibr>;
+		status = "okay";
+	};
+};
