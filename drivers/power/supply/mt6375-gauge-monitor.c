@@ -53,6 +53,8 @@ struct mt6375_gauge_monitor {
 	struct iio_channel *reference_voltage;
 	struct power_supply *psy;
 	struct mutex latch_lock; /* Serialize hardware latch sequences. */
+	s64 charge_offset_uah;
+	bool charge_offset_valid;
 };
 
 static int mt6375_gauge_release(struct mt6375_gauge_monitor *monitor)
@@ -158,10 +160,12 @@ static int mt6375_gauge_current_ua(struct mt6375_gauge_monitor *monitor,
 static int mt6375_gauge_charge_uah(struct mt6375_gauge_monitor *monitor,
 				   int *charge_uah)
 {
+	struct power_supply_battery_info *info = monitor->psy->battery_info;
+	s64 car_uah, cap_uah, est_uah, full_uah, max_drift, drift;
 	s64 charge_raw;
 	__le32 raw_le;
 	u32 raw;
-	int ret;
+	int cap, ret;
 	const unsigned int reg = MT6375_FGADC_CAR_CON0;
 
 	ret = mt6375_gauge_read_latched(monitor, reg, &raw_le, sizeof(raw_le));
@@ -175,8 +179,31 @@ static int mt6375_gauge_charge_uah(struct mt6375_gauge_monitor *monitor,
 		charge_raw = raw;
 
 	charge_raw *= MT6375_FG_CHARGE_NAH_LSB;
-	*charge_uah = div_s64(charge_raw, 1000);
+	car_uah = div_s64(charge_raw, 1000);
 
+	if (!info || info->charge_full_design_uah <= 0 || !monitor->helper.poll_count)
+		return -ENODATA;
+
+	full_uah = info->charge_full_design_uah;
+	cap = clamp(monitor->helper.capacity, 0, 100);
+	cap_uah = div_s64((s64)cap * full_uah, 100);
+	max_drift = div_s64(full_uah, 20);
+
+	mutex_lock(&monitor->latch_lock);
+	if (!monitor->charge_offset_valid) {
+		monitor->charge_offset_uah = cap_uah - car_uah;
+		monitor->charge_offset_valid = true;
+	} else {
+		est_uah = car_uah + monitor->charge_offset_uah;
+		drift = est_uah - cap_uah;
+		if (est_uah < 0 || est_uah > full_uah ||
+		    drift < -max_drift || drift > max_drift)
+			monitor->charge_offset_uah = cap_uah - car_uah;
+	}
+	est_uah = clamp_t(s64, car_uah + monitor->charge_offset_uah, 0, full_uah);
+	mutex_unlock(&monitor->latch_lock);
+
+	*charge_uah = (int)est_uah;
 	return 0;
 }
 
