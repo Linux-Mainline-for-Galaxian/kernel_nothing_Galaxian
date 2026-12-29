@@ -570,7 +570,7 @@ static int rm69220_prepare(struct drm_panel *panel)
 	mipi_dsi_dcs_exit_sleep_mode(ctx->dsi);
 	msleep(120);
 	mipi_dsi_dcs_set_display_on(ctx->dsi);
-	rm69220_set_brightness(ctx, backlight_get_brightness(ctx->backlight));
+	rm69220_set_brightness(ctx, ctx->backlight->props.brightness);
 
 	ctx->prepared = true;
 	ctx->enabled = false;
@@ -705,6 +705,7 @@ static int rm69220_probe(struct mipi_dsi_device *dsi)
 {
 	struct backlight_properties props = {
 		.type = BACKLIGHT_RAW,
+		.scale = BACKLIGHT_SCALE_LINEAR,
 		.max_brightness = RM69220_MAX_BRIGHTNESS,
 		.brightness = 1023,
 	};
