@@ -8,6 +8,7 @@
 #include <linux/gpio/consumer.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
+#include <linux/workqueue.h>
 #include <linux/goodix_fp_notify.h>
 #include <linux/kobject.h>
 #include <linux/of.h>
@@ -58,6 +59,9 @@ struct rm69220 {
 	bool lhbm_en;
 	bool fp_status;
 	bool lhbm_wanted;
+	bool ui_ready;
+	u8 ui_status;
+	struct delayed_work ui_ready_work;
 	u16 current_bl;
 	struct kobject *fp_kobj;
 	struct platform_device *display_id_pdev;
@@ -450,10 +454,25 @@ static int rm69220_set_brightness(struct rm69220 *ctx, u16 brightness)
 	return ret < 0 ? ret : 0;
 }
 
+static void rm69220_ui_ready_work(struct work_struct *work)
+{
+	struct rm69220 *ctx = container_of(to_delayed_work(work), struct rm69220, ui_ready_work);
+	bool notify = false;
+
+	mutex_lock(&ctx->lock);
+	if (ctx->prepared && ctx->lhbm_en && ctx->ui_status == 2 && !ctx->ui_ready) {
+		ctx->ui_ready = true;
+		notify = true;
+	}
+	mutex_unlock(&ctx->lock);
+	if (notify)
+		goodix_fp_notify_ui(true);
+}
+
 static int rm69220_set_lhbm(struct rm69220 *ctx, bool en)
 {
 	static const u8 page0[] = { 0xfe, 0x00 };
-	static const u8 lhbm_on_rate[] = { 0x2f, 0x00 };
+	static const u8 lhbm_on_rate[] = { 0x2f, 0x07 };
 	static const u8 lhbm_on_cmd[] = { 0x83, 0x01 };
 	static const u8 lhbm_off_cmd[] = { 0x83, 0x00 };
 	u8 lhbm_off_rate[2] = { 0x2f, ctx->refresh_rate == 120 ? 0x05 : 0x07 };
@@ -466,25 +485,39 @@ static int rm69220_set_lhbm(struct rm69220 *ctx, bool en)
 	if (en) {
 		mipi_dsi_dcs_write_buffer(ctx->dsi, lhbm_on_rate, sizeof(lhbm_on_rate));
 		mipi_dsi_dcs_write_buffer(ctx->dsi, lhbm_on_cmd, sizeof(lhbm_on_cmd));
-		usleep_range(16000, 18000);
 	} else {
 		mipi_dsi_dcs_write_buffer(ctx->dsi, lhbm_off_cmd, sizeof(lhbm_off_cmd));
 		mipi_dsi_dcs_write_buffer(ctx->dsi, lhbm_off_rate, sizeof(lhbm_off_rate));
 	}
 	ctx->lhbm_en = en;
-	goodix_fp_notify_ui(en);
 	return 0;
 }
 
 void rm69220_lhbm_control(bool en)
 {
 	struct rm69220 *ctx = g_rm69220;
+	bool notify_off = false;
 
 	if (!ctx)
 		return;
 	mutex_lock(&ctx->lock);
-	rm69220_set_lhbm(ctx, en);
+	if (en) {
+		ctx->ui_status = 2;
+		rm69220_set_lhbm(ctx, true);
+		if (!ctx->ui_ready)
+			mod_delayed_work(system_dfl_wq, &ctx->ui_ready_work, msecs_to_jiffies(16));
+	} else {
+		cancel_delayed_work(&ctx->ui_ready_work);
+		if (ctx->ui_ready) {
+			ctx->ui_ready = false;
+			notify_off = true;
+		}
+		ctx->ui_status = 0;
+		rm69220_set_lhbm(ctx, false);
+	}
 	mutex_unlock(&ctx->lock);
+	if (notify_off)
+		goodix_fp_notify_ui(false);
 }
 EXPORT_SYMBOL_GPL(rm69220_lhbm_control);
 
@@ -529,11 +562,18 @@ static ssize_t ui_status_show(struct kobject *kobj, struct kobj_attribute *attr,
 	return sysfs_emit(buf, "%u\n", bl);
 }
 
+/*
+ * Written by drm_hwcomposer synchronously with atomic commit:
+ *   0 = normal display (HBM off, UI ready off)
+ *   1 = UDFPS dim layer visible (HBM on, UI ready off)
+ *   2 = UDFPS illumination dot visible (HBM on, UI ready after 1 VSync)
+ */
 static ssize_t ui_status_store(struct kobject *kobj, struct kobj_attribute *attr,
 			       const char *buf, size_t count)
 {
 	struct rm69220 *ctx = g_rm69220;
 	unsigned long val;
+	bool notify_off = false;
 	int ret;
 
 	if (!ctx)
@@ -544,8 +584,29 @@ static ssize_t ui_status_store(struct kobject *kobj, struct kobj_attribute *attr
 		return ret;
 
 	mutex_lock(&ctx->lock);
-	rm69220_set_lhbm(ctx, val != 0);
+	ctx->ui_status = val > 2 ? 2 : (u8)val;
+	if (ctx->ui_status == 0) {
+		cancel_delayed_work(&ctx->ui_ready_work);
+		if (ctx->ui_ready) {
+			ctx->ui_ready = false;
+			notify_off = true;
+		}
+		rm69220_set_lhbm(ctx, false);
+	} else if (ctx->ui_status == 1) {
+		cancel_delayed_work(&ctx->ui_ready_work);
+		if (ctx->ui_ready) {
+			ctx->ui_ready = false;
+			notify_off = true;
+		}
+		rm69220_set_lhbm(ctx, true);
+	} else {
+		rm69220_set_lhbm(ctx, true);
+		if (!ctx->ui_ready)
+			mod_delayed_work(system_dfl_wq, &ctx->ui_ready_work, msecs_to_jiffies(16));
+	}
 	mutex_unlock(&ctx->lock);
+	if (notify_off)
+		goodix_fp_notify_ui(false);
 	return count;
 }
 
@@ -610,8 +671,11 @@ static int rm69220_prepare(struct drm_panel *panel)
 	ctx->prepared = true;
 	ctx->enabled = false;
 	ctx->lhbm_en = false;
-	if (ctx->lhbm_wanted)
+	if (ctx->lhbm_wanted) {
 		rm69220_set_lhbm(ctx, true);
+		if (ctx->ui_status == 2 && !ctx->ui_ready)
+			mod_delayed_work(system_dfl_wq, &ctx->ui_ready_work, msecs_to_jiffies(16));
+	}
 	mutex_unlock(&ctx->lock);
 	goodix_fp_notify_screen(true);
 	return 0;
@@ -651,6 +715,10 @@ static int rm69220_unprepare(struct drm_panel *panel)
 		return 0;
 	}
 
+	cancel_delayed_work(&ctx->ui_ready_work);
+	ctx->ui_ready = false;
+	ctx->ui_status = 0;
+	ctx->lhbm_wanted = false;
 	ctx->lhbm_en = false;
 	ctx->prepared = false;
 	mipi_dsi_dcs_set_display_off(ctx->dsi);
@@ -761,6 +829,7 @@ static int rm69220_probe(struct mipi_dsi_device *dsi)
 
 	ctx->dsi = dsi;
 	mutex_init(&ctx->lock);
+	INIT_DELAYED_WORK(&ctx->ui_ready_work, rm69220_ui_ready_work);
 
 	of_property_read_u32(dev->of_node, "raydium,refresh-rate", &refresh_rate);
 	ctx->refresh_rate = refresh_rate == 120 ? 120 : 60;
