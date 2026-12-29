@@ -56,6 +56,7 @@ struct rm69220 {
 	bool prepared;
 	bool enabled;
 	bool lhbm_en;
+	bool fp_status;
 	bool lhbm_wanted;
 	u16 current_bl;
 	struct kobject *fp_kobj;
@@ -494,7 +495,41 @@ static ssize_t fp_status_show(struct kobject *kobj, struct kobj_attribute *attr,
 	return sysfs_emit(buf, "hbm state: %d\n", ctx ? ctx->lhbm_en : 0);
 }
 
+/* Written by Goodix HAL on finger down/up; actual HBM is synchronized via ui_status. */
 static ssize_t fp_status_store(struct kobject *kobj, struct kobj_attribute *attr,
+			       const char *buf, size_t count)
+{
+	struct rm69220 *ctx = g_rm69220;
+	unsigned long val;
+	int ret;
+
+	if (!ctx)
+		return -ENODEV;
+
+	ret = kstrtoul(buf, 0, &val);
+	if (ret)
+		return ret;
+
+	mutex_lock(&ctx->lock);
+	ctx->fp_status = (val != 0);
+	mutex_unlock(&ctx->lock);
+	return count;
+}
+
+static struct kobj_attribute rm69220_fp_status_attr =
+	__ATTR(fp_status, 0664, fp_status_show, fp_status_store);
+
+static ssize_t ui_status_show(struct kobject *kobj, struct kobj_attribute *attr, char *buf)
+{
+	struct rm69220 *ctx = g_rm69220;
+	u16 bl = 0;
+
+	if (ctx)
+		bl = ctx->backlight ? ctx->backlight->props.brightness : ctx->current_bl;
+	return sysfs_emit(buf, "%u\n", bl);
+}
+
+static ssize_t ui_status_store(struct kobject *kobj, struct kobj_attribute *attr,
 			       const char *buf, size_t count)
 {
 	struct rm69220 *ctx = g_rm69220;
@@ -514,8 +549,8 @@ static ssize_t fp_status_store(struct kobject *kobj, struct kobj_attribute *attr
 	return count;
 }
 
-static struct kobj_attribute rm69220_fp_status_attr =
-	__ATTR(fp_status, 0664, fp_status_show, fp_status_store);
+static struct kobj_attribute rm69220_ui_status_attr =
+	__ATTR(ui_status, 0664, ui_status_show, ui_status_store);
 
 static ssize_t brightnessid_show(struct device *dev, struct device_attribute *attr, char *buf)
 {
@@ -773,9 +808,12 @@ static int rm69220_probe(struct mipi_dsi_device *dsi)
 
 	g_rm69220 = ctx;
 	ctx->fp_kobj = kobject_create_and_add("panel_feature", NULL);
-	if (ctx->fp_kobj)
+	if (ctx->fp_kobj) {
 		if (sysfs_create_file(ctx->fp_kobj, &rm69220_fp_status_attr.attr))
 			dev_warn(dev, "failed to create fp_status sysfs\n");
+		if (sysfs_create_file(ctx->fp_kobj, &rm69220_ui_status_attr.attr))
+			dev_warn(dev, "failed to create ui_status sysfs\n");
+	}
 
 	ctx->display_id_pdev = platform_device_register_simple("display_id", -1, NULL, 0);
 	if (!IS_ERR(ctx->display_id_pdev)) {
@@ -797,6 +835,7 @@ static void rm69220_remove(struct mipi_dsi_device *dsi)
 		platform_device_unregister(ctx->display_id_pdev);
 	}
 	if (ctx->fp_kobj) {
+		sysfs_remove_file(ctx->fp_kobj, &rm69220_ui_status_attr.attr);
 		sysfs_remove_file(ctx->fp_kobj, &rm69220_fp_status_attr.attr);
 		kobject_put(ctx->fp_kobj);
 	}

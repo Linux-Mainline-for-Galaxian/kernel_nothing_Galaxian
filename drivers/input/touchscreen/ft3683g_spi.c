@@ -250,7 +250,6 @@ static void ft3683g_update_fod(struct ft3683g_ts *ts, bool hit, int x, int y)
 			ts->fod_x = x;
 			ts->fod_y = y;
 			goodix_fp_notify_finger(true, x, y);
-			rm69220_lhbm_control(true);
 		}
 	} else if (ts->fod_down && (!hit || (g_fod_mode != 1 && g_fod_mode != 2))) {
 		ts->fod_down = false;
