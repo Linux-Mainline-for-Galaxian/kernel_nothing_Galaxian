@@ -687,7 +687,7 @@ static void mtk_dsi_config_vdo_timing(struct mtk_dsi *dsi)
 	if (dsi->driver_data->mt6878_video_timing) {
 		writel(0x02c, dsi->regs + DSI_HSA_WC);
 		writel(0x070, dsi->regs + DSI_HBP_WC);
-		writel(0x1fc, dsi->regs + DSI_HFP_WC);
+		writel(0x19c, dsi->regs + DSI_HFP_WC);
 		mtk_dsi_ps_control(dsi, false);
 		return;
 	}

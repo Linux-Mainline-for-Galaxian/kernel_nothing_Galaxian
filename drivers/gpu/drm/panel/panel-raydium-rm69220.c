@@ -44,6 +44,7 @@ struct rm69220_variant {
 struct rm69220 {
 	struct drm_panel panel;
 	struct mipi_dsi_device *dsi;
+	struct drm_connector *connector;
 	struct drm_dsc_config dsc;
 	struct backlight_device *backlight;
 	struct gpio_desc *reset_gpio;
@@ -373,7 +374,7 @@ static const struct drm_display_mode rm69220_boe_mode_120 = {
 };
 
 static const struct drm_display_mode rm69220_vxn_mode_60 = {
-	.clock = 367718,
+	.clock = 367719,
 	.hdisplay = 1080,
 	.hsync_start = 1188,
 	.hsync_end = 1192,
@@ -387,7 +388,7 @@ static const struct drm_display_mode rm69220_vxn_mode_60 = {
 };
 
 static const struct drm_display_mode rm69220_vxn_mode_120 = {
-	.clock = 367718,
+	.clock = 367719,
 	.hdisplay = 1080,
 	.hsync_start = 1188,
 	.hsync_end = 1192,
@@ -647,13 +648,23 @@ static int rm69220_prepare(struct drm_panel *panel)
 {
 	struct rm69220 *ctx = to_rm69220(panel);
 	static const u8 page0[] = { 0xfe, 0x00 };
-	u8 rate_cmd[2] = { 0x2f, ctx->refresh_rate == 120 ? 0x05 : 0x07 };
+	u8 rate_cmd[2] = { 0x2f, 0x05 };
 
 	mutex_lock(&ctx->lock);
 	if (ctx->prepared) {
 		mutex_unlock(&ctx->lock);
 		return 0;
 	}
+
+	if (ctx->connector && ctx->connector->state &&
+	    ctx->connector->state->crtc && ctx->connector->state->crtc->state) {
+		int vrefresh = drm_mode_vrefresh(&ctx->connector->state->crtc->state->adjusted_mode);
+		if (vrefresh >= 90)
+			ctx->refresh_rate = 120;
+		else if (vrefresh > 0)
+			ctx->refresh_rate = 60;
+	}
+	rate_cmd[1] = ctx->refresh_rate == 120 ? 0x05 : 0x07;
 
 	if (!ctx->handoff_done) {
 		mipi_dsi_dcs_set_display_off(ctx->dsi);
@@ -729,14 +740,35 @@ static int rm69220_unprepare(struct drm_panel *panel)
 	return 0;
 }
 
+static int rm69220_add_mode(struct drm_connector *connector,
+			    const struct drm_display_mode *src,
+			    bool preferred)
+{
+	struct drm_display_mode *mode;
+
+	mode = drm_mode_duplicate(connector->dev, src);
+	if (!mode)
+		return 0;
+
+	drm_mode_set_name(mode);
+	mode->type = DRM_MODE_TYPE_DRIVER | (preferred ? DRM_MODE_TYPE_PREFERRED : 0);
+	drm_mode_probed_add(connector, mode);
+	return 1;
+}
+
 static int rm69220_get_modes(struct drm_panel *panel,
 			     struct drm_connector *connector)
 {
 	struct rm69220 *ctx = to_rm69220(panel);
-	const struct drm_display_mode *mode =
-		ctx->refresh_rate == 120 ? ctx->variant->mode_120 : ctx->variant->mode_60;
+	int count = 0;
 
-	return drm_connector_helper_get_modes_fixed(connector, mode);
+	ctx->connector = connector;
+	count += rm69220_add_mode(connector, ctx->variant->mode_120, ctx->refresh_rate == 120);
+	count += rm69220_add_mode(connector, ctx->variant->mode_60, ctx->refresh_rate != 120);
+
+	connector->display_info.width_mm = ctx->variant->mode_120->width_mm;
+	connector->display_info.height_mm = ctx->variant->mode_120->height_mm;
+	return count;
 }
 
 static const struct drm_panel_funcs rm69220_panel_funcs = {
